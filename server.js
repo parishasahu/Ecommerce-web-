@@ -1,6 +1,27 @@
 const dotenv = require('dotenv');
 dotenv.config();
 
+// ── Validate required environment variables ──
+const requiredEnvVars = [
+  'MONGO_URI',
+  'JWT_SECRET',
+  'AWS_ACCESS_KEY_ID',
+  'AWS_SECRET_ACCESS_KEY',
+  'AWS_REGION',
+  'CLOUDINARY_CLOUD_NAME',
+  'CLOUDINARY_API_KEY',
+  'CLOUDINARY_API_SECRET'
+];
+
+const missingEnvVars = requiredEnvVars.filter(envVar => !process.env[envVar]);
+
+if (missingEnvVars.length > 0) {
+  console.error(`❌ FATAL: Missing required environment variables: ${missingEnvVars.join(', ')}`);
+  process.exit(1);
+}
+
+console.log('✅ All required environment variables validated');
+
 const express = require('express');
 const cors    = require('cors');
 const helmet    = require('helmet');
@@ -35,8 +56,13 @@ const authLimiter = rateLimit({
 app.use('/api/auth/login',  authLimiter);
 app.use('/api/auth/signup', authLimiter);
 // ── Standard Middleware ──
-app.use(cors());
-app.use(express.json());
+//app.use(cors());
+app.use(cors({
+    origin: ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175', 'http://localhost:5176'],
+  credentials: true
+}));
+app.use(express.json()); // never remove this line 
+
 
 // ── Routes ──
 app.use('/api/auth', require('./routes/authRoutes')); // 👈 new line

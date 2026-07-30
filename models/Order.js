@@ -25,7 +25,18 @@ const orderSchema = new mongoose.Schema({
     type:    String,
     enum:    ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'],
     default: 'pending'
-  }
+  },
+  paymentMethod: {
+    type:    String,
+    enum:    ['credit_card', 'debit_card', 'upi', 'wallet'],
+    required: true
+  },
+  paymentStatus: {
+    type:    String,
+    enum:    ['pending', 'completed', 'failed'],
+    default: 'pending'
+  },
+  transactionId: String
 }, { timestamps: true });
 
 module.exports = mongoose.model('Order', orderSchema);

@@ -13,8 +13,13 @@ exports.uploadImages = async (req, res) => {
       return res.status(400).json({ message: 'Please select at least one image' });
     }
 
-    // Extract the secure URL from each uploaded file
-    const imageUrls = req.files.map(file => file.path);
+    // Validate all files uploaded successfully
+    const imageUrls = req.files.map(file => {
+      if (!file.path) {
+        throw new Error(`File upload failed: ${file.originalname}`);
+      }
+      return file.path;
+    });
 
     res.json({
       message: `${imageUrls.length} image(s) uploaded successfully`,

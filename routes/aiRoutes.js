@@ -1,10 +1,10 @@
 const express = require('express');
 const router  = express.Router();
 
-const { getAISuggestions } = require('../controllers/aiController');
-const { protect }          = require('../middleware/authMiddleware');
+const { getAISuggestions, getStyleRecommendations } = require('../controllers/aiController');
+const { protect } = require('../middleware/authMiddleware');
 
-// User must be logged in to use AI assistant
-router.post('/suggest', protect, getAISuggestions);
+router.post('/suggest',       protect, getAISuggestions);
+router.post('/style-profile', protect, getStyleRecommendations); // 👈 new
 
 module.exports = router;

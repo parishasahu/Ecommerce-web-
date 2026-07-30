@@ -1,8 +1,59 @@
 const Product = require('../models/Product');
+const {
+  BedrockRuntimeClient,
+  InvokeModelCommand
+} = require('@aws-sdk/client-bedrock-runtime');
+
+// ── Create AWS Bedrock client ──
+const bedrockClient = new BedrockRuntimeClient({
+  region: process.env.AWS_REGION,
+  credentials: {
+    accessKeyId:     process.env.AWS_ACCESS_KEY_ID,
+    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY
+  }
+});
+
+// ─────────────────────────────────────────
+// HELPER — call Claude via AWS Bedrock
+// ─────────────────────────────────────────
+const callClaude = async (prompt) => {
+  const payload = {
+    anthropic_version: 'bedrock-2023-05-31',
+    max_tokens:        500,
+    messages: [{
+      role:    'user',
+      content: prompt
+    }]
+  };
+
+  const command = new InvokeModelCommand({
+    modelId:     process.env.AWS_MODEL_ID,
+    contentType: 'application/json',
+    accept:      'application/json',
+    body:        JSON.stringify(payload)
+  });
+
+  const response = await bedrockClient.send(command);
+
+  // Decode the response
+  const responseBody = JSON.parse(
+    new TextDecoder().decode(response.body)
+  );
+
+  const rawText = responseBody.content[0].text.trim();
+
+  // Strip markdown if present
+  const cleaned = rawText
+    .replace(/```json/g, '')
+    .replace(/```/g, '')
+    .trim();
+
+  return JSON.parse(cleaned);
+};
+
 
 // ─────────────────────────────────────────
 // AI SUGGEST — POST /api/ai/suggest
-// User sends a message, we return matching products
 // ─────────────────────────────────────────
 exports.getAISuggestions = async (req, res) => {
   try {
@@ -12,52 +63,32 @@ exports.getAISuggestions = async (req, res) => {
       return res.status(400).json({ message: 'Please provide a message' });
     }
 
-    // ── STEP 1: Send user message to Claude API ──
-    const aiResponse = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'Content-Type':      'application/json',
-        'x-api-key':         process.env.CLAUDE_API_KEY,
-        'anthropic-version': '2023-06-01'
-      },
-      body: JSON.stringify({
-        model:      'claude-sonnet-4-20250514',
-        max_tokens: 300,
-        messages: [{
-          role:    'user',
-          content: `You are a shopping assistant for an ecommerce store selling Men, Women and Kids products including fashion and beauty items.
+    let intent;
+    try {
+      intent = await callClaude(`
+You are a shopping assistant for AURA, a luxury ecommerce store selling Men, Women and Kids fashion and beauty products.
 
 The user said: "${message}"
 
-Extract what they are looking for and return ONLY a valid JSON object — no explanation, no extra text, just the JSON:
+Extract what they are looking for and return ONLY a valid JSON object — no explanation, no markdown, just JSON:
 {
   "tags": ["tag1", "tag2"],
   "gender": "men or women or kids or null",
   "subcategory": "dresses or shirts or skincare etc or null",
-  "summary": "A friendly one-line reply to show the user"
-}`
-        }]
-      })
-    });
-
-    const aiData = await aiResponse.json();
-
-    // ── STEP 2: Parse the JSON Claude returned ──
-    let intent;
-    try {
-      const rawText = aiData.content[0].text.trim();
-      intent = JSON.parse(rawText);
-    } catch {
-      // If Claude doesn't return clean JSON, use fallback
+  "summary": "A warm friendly one-line reply as a luxury stylist"
+}
+      `);
+    } catch (err) {
+      console.error('Claude parsing error:', err.message);
       intent = {
         tags:        [],
         gender:      null,
         subcategory: null,
-        summary:     'Here are some products you might like!'
+        summary:     'Here are some beautiful pieces I think you will love!'
       };
     }
 
-    // ── STEP 3: Build MongoDB query from extracted intent ──
+    // Build MongoDB query
     let query = { isActive: true };
 
     if (intent.gender && intent.gender !== 'null') {
@@ -66,29 +97,111 @@ Extract what they are looking for and return ONLY a valid JSON object — no exp
     if (intent.subcategory && intent.subcategory !== 'null') {
       query.subcategory = { $regex: intent.subcategory, $options: 'i' };
     }
-    if (intent.tags && intent.tags.length > 0) {
+    if (intent.tags?.length > 0) {
       query.tags = { $in: intent.tags.map(t => new RegExp(t, 'i')) };
     }
 
-    // ── STEP 4: Search our database ──
     let products = await Product.find(query)
       .limit(6)
       .populate('category', 'name slug');
 
-    // Fallback — if no products match, return any 6 products
+    // Fallback — return any products if none match
     if (products.length === 0) {
       products = await Product.find({ isActive: true })
         .limit(6)
         .populate('category', 'name slug');
     }
 
-    // ── STEP 5: Return friendly reply + matching products ──
-    res.json({
-      reply:    intent.summary,
-      products
-    });
+    res.json({ reply: intent.summary, products });
 
   } catch (error) {
+    console.error('AI Suggest Error:', error.message);
+    res.status(500).json({ message: error.message });
+  }
+};
+
+
+// ─────────────────────────────────────────
+// STYLE PROFILE — POST /api/ai/style-profile
+// ─────────────────────────────────────────
+exports.getStyleRecommendations = async (req, res) => {
+  try {
+    const { profile } = req.body;
+
+    if (!profile) {
+      return res.status(400).json({ message: 'Please provide a style profile' });
+    }
+
+    const profileSummary = `
+      Gender preference: ${profile.gender || 'any'}
+      Style: ${profile.style || 'any'}
+      Preferred colors: ${Array.isArray(profile.colors) ? profile.colors.join(', ') : profile.colors || 'any'}
+      Budget: ${profile.budget || 'any'}
+      Fit preference: ${profile.fit || 'any'}
+      Occasions: ${Array.isArray(profile.occasion) ? profile.occasion.join(', ') : profile.occasion || 'any'}
+    `;
+
+    let intent;
+    try {
+      intent = await callClaude(`
+You are a luxury fashion stylist for AURA, a high-end ecommerce store.
+
+A client completed a style questionnaire:
+${profileSummary}
+
+Return ONLY a valid JSON object — no explanation, no markdown, just JSON:
+{
+  "tags": ["tag1", "tag2", "tag3"],
+  "gender": "men or women or kids or null",
+  "subcategory": "most relevant subcategory or null",
+  "summary": "A warm personal 1-2 sentence message as a luxury stylist addressing their specific style"
+}
+      `);
+    } catch (err) {
+      console.error('Style profile parsing error:', err.message);
+      intent = {
+        tags:        [],
+        gender:      profile.gender?.toLowerCase() || null,
+        subcategory: null,
+        summary:     `Based on your ${profile.style || 'unique'} style, I have curated some exceptional pieces for you.`
+      };
+    }
+
+    // Build query
+    let query = { isActive: true };
+
+    if (intent.gender && intent.gender !== 'null') {
+      query.gender = intent.gender;
+    }
+    if (intent.subcategory && intent.subcategory !== 'null') {
+      query.subcategory = { $regex: intent.subcategory, $options: 'i' };
+    }
+    if (intent.tags?.length > 0) {
+      query.tags = { $in: intent.tags.map(t => new RegExp(t, 'i')) };
+    }
+
+    // Budget filter
+    if (profile.budget) {
+      if (profile.budget === 'Under ₹5,000')       query.price = { $lte: 5000 };
+      if (profile.budget === '₹5,000 – ₹10,000')   query.price = { $gte: 5000,  $lte: 10000 };
+      if (profile.budget === '₹10,000 – ₹25,000')  query.price = { $gte: 10000, $lte: 25000 };
+      if (profile.budget === '₹25,000+')            query.price = { $gte: 25000 };
+    }
+
+    let products = await Product.find(query)
+      .limit(6)
+      .populate('category', 'name slug');
+
+    if (products.length === 0) {
+      products = await Product.find({ isActive: true })
+        .limit(6)
+        .populate('category', 'name slug');
+    }
+
+    res.json({ reply: intent.summary, products });
+
+  } catch (error) {
+    console.error('Style Profile Error:', error.message);
     res.status(500).json({ message: error.message });
   }
 };
